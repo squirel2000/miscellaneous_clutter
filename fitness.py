@@ -1,7 +1,10 @@
-# Creating a multi-page PDF "體適能健身C級_重點筆記與術科檢查表.pdf"
-# This script draws schematic anterior/posterior/side muscle diagrams, compiles text pages with
-# muscle tables, exercise breakdowns, teaching scripts, historical exam links, and a 6-minute checklist.
-# It then saves the PDF to /mnt/data and prints the download path.
+# This script generates a multi-page PDF titled "體適能健身C級_重點筆記與術科檢查表.pdf".
+# It includes:
+# - Schematic diagrams of anterior, posterior, and side muscle groups.
+# - Text pages with muscle tables, exercise breakdowns, and teaching scripts.
+# - Links to historical exam papers.
+# - A 6-minute checklist for practical exams.
+# The script saves the generated PDF to the root directory and prints the file path.
 
 from matplotlib.backends.backend_pdf import PdfPages
 import matplotlib.pyplot as plt
@@ -9,11 +12,13 @@ import numpy as np
 import textwrap
 import os
 
-plt.rcParams['font.family'] = 'Noto Sans CJK'  # or 'SimHei', 'WenQuanYi Zen Hei'
-plt.rcParams['font.sans-serif'] = ['Noto Sans CJK', 'SimHei', 'WenQuanYi Zen Hei']
-plt.rcParams['axes.unicode_minus'] = False  # To display minus sign correctly
+# Set the font to support Chinese characters.
+# The 'fonts-wqy-zenhei' package, which provides the 'WenQuanYi Zen Hei' font,
+# must be installed for this script to work correctly.
+plt.rcParams['font.family'] = 'WenQuanYi Zen Hei'
+plt.rcParams['axes.unicode_minus'] = False  # To display the minus sign correctly
 
-output_path = "./體適能健身C級_重點筆記與術科檢查表.pdf"
+output_path = "./fitness_notes.pdf"
 
 def text_page(pp, title, paragraphs):
     fig = plt.figure(figsize=(8.27, 11.69))  # A4 in inches
