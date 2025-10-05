@@ -11,30 +11,118 @@ import matplotlib.pyplot as plt
 import numpy as np
 import textwrap
 import os
+import tempfile
+import atexit
+from fontTools.ttLib import TTCollection
 
-# Set the font to support Chinese characters.
-# The 'fonts-wqy-zenhei' package, which provides the 'WenQuanYi Zen Hei' font,
-# must be installed for this script to work correctly.
-plt.rcParams['font.family'] = 'WenQuanYi Zen Hei'
-plt.rcParams['axes.unicode_minus'] = False  # To display the minus sign correctly
+from matplotlib import font_manager as fm
+
+# On Debian/Ubuntu, install fonts with:
+# sudo apt-get install fonts-noto-cjk fonts-wqy-zenhei
+# Then rebuild the font cache:
+# fc-cache -f -v
+
+# Preferable CJK fonts to look for on the system
+_PREFERRED_CJK = [
+    "WenQuanYi Zen Hei", "Noto Sans CJK TC", "Noto Sans CJK SC",
+    "Noto Sans CJK JP", "Source Han Sans", "Microsoft JhengHei",
+    "AR PL UMing", "AR PL UKai"
+]
+
+# track any temporary extracted TTFs so we can remove them on exit
+_TEMP_FONT_FILES = []
+
+def _cleanup_temp_fonts():
+    for p in _TEMP_FONT_FILES:
+        try:
+            os.remove(p)
+        except Exception:
+            pass
+
+atexit.register(_cleanup_temp_fonts)
+
+def _find_and_set_cjk_font(preferred_names=_PREFERRED_CJK):
+    """
+    Find a CJK-capable font on the system and register a (single-face) TTF with matplotlib.
+
+    If the found font path is a .ttc (TrueType Collection), extract the first face
+    into a temporary .ttf file so fontTools' subsetting can operate correctly.
+    """
+    for fpath in fm.findSystemFonts(fontpaths=None, fontext='ttf'):
+        lname = None
+        try:
+            # Try to get the font's internal name using matplotlib FontProperties
+            lname = fm.FontProperties(fname=fpath).get_name()
+        except Exception:
+            # If that fails, we'll still check the file name
+            lname = os.path.basename(fpath)
+
+        # Check preferred names (case-insensitive)
+        for pref in preferred_names:
+            if pref.lower() in lname.lower():
+                chosen_path = fpath
+
+                # If it's a TTC/OTC collection, extract the first face to a temp TTF
+                lower = fpath.lower()
+                if lower.endswith(".ttc") or lower.endswith(".otc"):
+                    try:
+                        coll = TTCollection(fpath)
+                        # Save the first font in the collection to a temporary ttf file
+                        tmp = tempfile.NamedTemporaryFile(suffix=".ttf", delete=False)
+                        tmp.close()
+                        coll.fonts[0].save(tmp.name)
+                        _TEMP_FONT_FILES.append(tmp.name)
+                        chosen_path = tmp.name
+                    except Exception as e:
+                        # fallback: still attempt to use the collection file directly
+                        print(f"Warning: couldn't extract TTF from collection {fpath}: {e}. Trying collection file directly.")
+                        chosen_path = fpath
+
+                # Register the chosen (single-face) TTF with matplotlib and set it
+                try:
+                    fm.fontManager.addfont(chosen_path)
+                    font_name = fm.FontProperties(fname=chosen_path).get_name()
+                    plt.rcParams['font.family'] = font_name
+                    plt.rcParams['font.sans-serif'] = [font_name]
+                    return font_name, chosen_path
+                except Exception as e:
+                    # continue searching if registration fails
+                    print(f"Warning: failed to register font {chosen_path}: {e}")
+                    continue
+
+    return None, None
+
+font_name, font_path = _find_and_set_cjk_font()
+if font_name:
+    print(f"Using font for CJK rendering: {font_name} ({font_path})")
+else:
+    # If none found, print instruction; install fonts and rebuild fc-cache
+    print("Warning: no preferred CJK font found. Install 'fonts-noto-cjk' or 'fonts-wqy-zenhei' and run fc-cache -f -v.")
+
+cjk_font_props = fm.FontProperties(fname=font_path) if font_path else None
+
+# Ensure minus sign renders correctly and embed TrueType fonts into PDF output
+plt.rcParams['axes.unicode_minus'] = False
+plt.rcParams['pdf.fonttype'] = 42   # embed TrueType fonts in PDF
+plt.rcParams['ps.fonttype'] = 42
 
 output_path = "./fitness_notes.pdf"
 
-def text_page(pp, title, paragraphs):
+def text_page(pp, title, paragraphs, font_props=None):
     fig = plt.figure(figsize=(8.27, 11.69))  # A4 in inches
-    fig.suptitle(title, fontsize=16, y=0.96)
+    fig.suptitle(title, fontsize=16, y=0.96, fontproperties=font_props)
     ax = fig.add_axes([0.05, 0.05, 0.9, 0.9])
     ax.axis('off')
     y = 0.9
     for p in paragraphs:
         wrapped = textwrap.fill(p, 100)
-        ax.text(0.01, y, wrapped, fontsize=10, va='top', wrap=True, family='sans-serif')
+        ax.text(0.01, y, wrapped, fontsize=10, va='top', wrap=True, fontproperties=font_props)
         y -= (wrapped.count("\n")+1)*0.035 + 0.02
         if y < 0.12:
             pp.savefig(fig)
             plt.close(fig)
             fig = plt.figure(figsize=(8.27, 11.69))
-            fig.suptitle(title, fontsize=16, y=0.96)
+            fig.suptitle(title, fontsize=16, y=0.96, fontproperties=font_props)
             ax = fig.add_axes([0.05, 0.05, 0.9, 0.9])
             ax.axis('off')
             y = 0.9
@@ -61,12 +149,12 @@ def draw_human_silhouette(ax, offset_x=0):
     ax.plot([0.47+offset_x, 0.47+offset_x], [0.47, 0.12], color='black')
     ax.plot([0.53+offset_x, 0.53+offset_x], [0.47, 0.12], color='black')
 
-def draw_muscle_labels(pp, view):
+def draw_muscle_labels(pp, view, font_props=None):
     fig = plt.figure(figsize=(8.27, 11.69))
     ax = fig.add_axes([0,0,1,1])
     ax.axis('off')
     ax.set_xlim(0,1); ax.set_ylim(0,1)
-    ax.text(0.5, 0.97, f"{view} 主要肌群 (示意圖)", ha='center', fontsize=14)
+    ax.text(0.5, 0.97, f"{view} 主要肌群 (示意圖)", ha='center', fontsize=14, fontproperties=font_props)
     draw_human_silhouette(ax)
     # Place some labels for main muscle groups depending on view
     if view == "前面 (Anterior)":
@@ -97,7 +185,7 @@ def draw_muscle_labels(pp, view):
             ("腓腸肌\n(Gastrocnemius)", 0.53, 0.18)
         ]
     for (text, x, y) in labels:
-        ax.text(x, y, text, fontsize=10, ha='center', va='center', bbox=dict(boxstyle="round,pad=0.3", fc="wheat", alpha=0.9))
+        ax.text(x, y, text, fontsize=10, ha='center', va='center', bbox=dict(boxstyle="round,pad=0.3", fc="wheat", alpha=0.9), fontproperties=font_props)
     return fig
 
 # Content generation
@@ -113,11 +201,11 @@ with PdfPages(output_path) as pp:
         "4) Britannica — Human muscle system（系統性概念參考）：https://www.britannica.com/science/human-muscle-system",
         "5) 圖像資源（矢量/PNG，若要放入投影片或印製）：Freepik 搜尋 'muscle anatomy'；PNGTree 搜尋 'muscle anatomy'。"
     ]
-    text_page(pp, title, paragraphs)
+    text_page(pp, title, paragraphs, font_props=cjk_font_props)
     
     # Pages 2-4: Diagrams anterior/posterior/side
     for view in ["前面 (Anterior)", "後面 (Posterior)", "側面 (Lateral)"]:
-        fig = draw_muscle_labels(pp, view)
+        fig = draw_muscle_labels(pp, view, font_props=cjk_font_props)
         pp.savefig(fig)
         plt.close(fig)
     
@@ -137,7 +225,7 @@ with PdfPages(output_path) as pp:
     para = ["主要肌群總表（簡要：功能與粗略起止點 / 作用）："]
     for name, origin, func in muscles_info:
         para.append(f"- {name}：{origin}；{func}")
-    text_page(pp, "主要肌群總表（簡要）", para)
+    text_page(pp, "主要肌群總表（簡要）", para, font_props=cjk_font_props)
     
     # Page: 動作分解（常見健身動作）
     exercises = {
@@ -209,7 +297,7 @@ with PdfPages(output_path) as pp:
         ex_paras.append(f"  穩定肌：{info['穩定肌']}")
         ex_paras.append(f"  常見錯誤：{info['常見錯誤']}")
         ex_paras.append(f"  教學 Cue：{info['教學Cue']}\n")
-    text_page(pp, "常見健身動作分解 x10", ex_paras)
+    text_page(pp, "常見健身動作分解 x10", ex_paras, font_props=cjk_font_props)
     
     # Page: 10 組常考動作的教學語句（Script）
     scripts = [
@@ -227,7 +315,7 @@ with PdfPages(output_path) as pp:
     script_paras = ["10 組常考動作教學短句（可直接背誦或套用）："]
     for name, s in scripts:
         script_paras.append(f"- {name}：{s}")
-    text_page(pp, "教學語句範例 x10", script_paras)
+    text_page(pp, "教學語句範例 x10", script_paras, font_props=cjk_font_props)
     
     # Page: 術科 6 分鐘完整流程檢查表（Checklist）
     checklist = [
@@ -243,7 +331,7 @@ with PdfPages(output_path) as pp:
         "□ 教學用語清楚、有節奏（避免長時間停頓）",
         "□ 結尾詢問（是否有問題）並謝謝考官/學員"
     ]
-    text_page(pp, "術科 6 分鐘流程檢查表（Checklist）", checklist)
+    text_page(pp, "術科 6 分鐘流程檢查表（Checklist）", checklist, font_props=cjk_font_props)
     
     # Page: 歷屆試題與模擬題來源說明 + 範例練習題（10 題）
     practice = [
@@ -264,7 +352,7 @@ with PdfPages(output_path) as pp:
         "9. 哪一個選項屬於等張收縮？ (A) 靜止姿勢保持 (B) 舉重時肌肉縮短/伸長 (C) 肌肉在固定長度收縮 (D) 無法收縮)",
         "10. 在示範動作時接觸學員身體進行矯正，應先做什麼？ (A) 直接協助改動作 (B) 先徵得同意 (C) 先離開 (D) 大聲指責)"
     ]
-    text_page(pp, "歷屆試題連結 & 模擬練習題", practice)
+    text_page(pp, "歷屆試題連結 & 模擬練習題", practice, font_props=cjk_font_props)
     
     # Final page: 考前提醒與如何使用本PDF
     final_para = [
@@ -273,7 +361,7 @@ with PdfPages(output_path) as pp:
         "若你想要，我可以：",
         "A) 把「術科檢查表」做成可列印的 A4 檔（單頁），B) 幫你把 10 組動作的教學 script 轉成逐句提示卡，C) 將本 PDF 內容延伸為 4 週詳細學習計畫並出每日任務。請告訴我要哪一項。"
     ]
-    text_page(pp, "考前提醒與後續服務 (可選)", final_para)
+    text_page(pp, "考前提醒與後續服務 (可選)", final_para, font_props=cjk_font_props)
     
 # Print out path for download
 print("Saved PDF to:", output_path)
